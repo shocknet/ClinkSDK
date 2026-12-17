@@ -26,6 +26,16 @@
       "k1": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     }
   },
+  "ndebit_with_k1_amount": {
+    "encoded": "ndebit1qszqqqqn3qpjqqfrg4ncn27dauqjx3t83x4ummcpydzk0zdtehhszg69v7y6hn00qgy8xar0wfj47dpjqythwumn8ghj7un9d3shjtn90psk6urvv5hxxmmdqqs8rdct4njgvlyqhe4ss02ynsm5smen0yxlp6jthehfeeshhm35keszusdm9",
+    "decoded": {
+      "pubkey": "71b70bace4867c80be6b083d449c37486f33790df0ea4bbe6e9ce617bee34b66",
+      "relay": "wss://relay.example.com",
+      "pointer": "store_42",
+      "k1": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "amount": 5000
+    }
+  },
   "nmanage": {
     "decoded": {
       "pubkey": "71b70bace4867c80be6b083d449c37486f33790df0ea4bbe6e9ce617bee34b66",

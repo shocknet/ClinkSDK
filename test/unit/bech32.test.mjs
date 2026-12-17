@@ -31,26 +31,35 @@ const hexToBytes32 = (hex) => {
   return bytes
 }
 
-const encodeNofferTlv = (fields) => {
-  const tlv = {}
-  tlv[0] = [fields[0]]
-  tlv[1] = [utf8.encode(fields[1])]
-  tlv[2] = [utf8.encode(fields[2])]
-  for (const tag of [3, 4, 5]) {
-    if (fields[tag] !== undefined) tlv[tag] = [fields[tag]]
-  }
+const encodeRawTlv = (prefix, fields) => {
   const entries = []
-  for (const [tag, values] of Object.entries(tlv).reverse()) {
-    for (const value of values) {
-      const entry = new Uint8Array(value.length + 2)
-      entry[0] = Number(tag)
-      entry[1] = value.length
-      entry.set(value, 2)
-      entries.push(entry)
-    }
+  for (const [tag, value] of Object.entries(fields).reverse()) {
+    if (value === undefined) continue
+    const entry = new Uint8Array(value.length + 2)
+    entry[0] = Number(tag)
+    entry[1] = value.length
+    entry.set(value, 2)
+    entries.push(entry)
   }
-  return bech32.encode('noffer', bech32.toWords(concatBytes(...entries)), 5000)
+  return bech32.encode(prefix, bech32.toWords(concatBytes(...entries)), 5000)
 }
+
+const encodeNofferTlv = (fields) => encodeRawTlv('noffer', {
+  0: fields[0],
+  1: utf8.encode(fields[1]),
+  2: utf8.encode(fields[2]),
+  3: fields[3],
+  4: fields[4],
+  5: fields[5],
+})
+
+const encodeNdebitTlv = (fields) => encodeRawTlv('ndebit', {
+  0: fields[0],
+  1: utf8.encode(fields[1]),
+  2: fields[2] !== undefined ? utf8.encode(fields[2]) : undefined,
+  3: fields[3],
+  4: fields[4],
+})
 
 describe('bech32 round-trip', () => {
   it('decodes and re-encodes noffer fixture', () => {
@@ -90,6 +99,20 @@ describe('bech32 round-trip', () => {
     assert.equal(result.data.relay, decoded.relay)
     assert.equal(result.data.pointer, decoded.pointer)
     assert.equal(result.data.k1, decoded.k1)
+    assert.equal(result.data.amount, undefined)
+    assert.equal(ndebitEncode(result.data), encoded)
+  })
+
+  it('round-trips ndebit with session k1 (TLV 3) and amount (TLV 4)', () => {
+    const { encoded, decoded } = fixtures.ndebit_with_k1_amount
+    assert.equal(ndebitEncode(decoded), encoded)
+    const result = decodeBech32(encoded)
+    assert.equal(result.type, 'ndebit')
+    assert.equal(result.data.pubkey, decoded.pubkey)
+    assert.equal(result.data.relay, decoded.relay)
+    assert.equal(result.data.pointer, decoded.pointer)
+    assert.equal(result.data.k1, decoded.k1)
+    assert.equal(result.data.amount, decoded.amount)
     assert.equal(ndebitEncode(result.data), encoded)
   })
 
@@ -233,6 +256,61 @@ describe('noffer prices', () => {
         ...fields, 3: new Uint8Array([OfferPriceType.Fixed]), 5: utf8.encode(currency),
       })), /currency requires variable/)
       assert.equal(decodeBech32(encodeNofferTlv({ ...fields, 5: utf8.encode(currency) })).data.priceType, OfferPriceType.Variable)
+    }
+  })
+})
+
+describe('ndebit session amounts', () => {
+  const pointer = fixtures.ndebit_with_k1.decoded
+  const fields = {
+    0: hexToBytes32(pointer.pubkey),
+    1: pointer.relay,
+    2: pointer.pointer,
+    3: hexToBytes32(pointer.k1),
+  }
+
+  for (const [amount, hex] of [
+    [1, '00000001'],
+    [5000, '00001388'],
+    [2 ** 32 - 1, 'ffffffff'],
+    [2 ** 32, '0100000000'],
+    [Number.MAX_SAFE_INTEGER, '1fffffffffffff'],
+  ]) {
+    it(`losslessly round-trips session amount ${amount} with compatible big-endian bytes`, () => {
+      const encoded = ndebitEncode({ ...pointer, amount })
+      assert.equal(encoded, encodeNdebitTlv({ ...fields, 4: hexToBytes(hex) }))
+      assert.equal(decodeBech32(encoded).data.amount, amount)
+    })
+  }
+
+  it('accepts external big-endian widths including leading zero bytes', () => {
+    for (const [hex, amount] of [
+      ['01', 1],
+      ['0001', 1],
+      ['001fffffffffffff', Number.MAX_SAFE_INTEGER],
+      ['00'.repeat(248) + '1fffffffffffff', Number.MAX_SAFE_INTEGER],
+    ]) {
+      const decoded = decodeBech32(encodeNdebitTlv({ ...fields, 4: hexToBytes(hex) })).data
+      assert.equal(decoded.amount, amount)
+    }
+  })
+
+  it('rejects amount without k1 on both encode and decode', () => {
+    assert.throws(() => ndebitEncode({ ...fixtures.ndebit.decoded, amount: 1000 }), /ndebit amount requires k1/)
+    assert.throws(() => decodeBech32(encodeNdebitTlv({
+      0: fields[0], 1: fields[1], 2: fields[2], 4: hexToBytes('000003e8'),
+    })), /ndebit amount requires k1/)
+  })
+
+  it('rejects zero, negative, non-integer, and unsafe amounts on encode', () => {
+    for (const amount of [0, -1, -0.5, 0.5, NaN, Infinity, -Infinity, Number.MAX_SAFE_INTEGER + 1, 2 ** 64]) {
+      assert.throws(() => ndebitEncode({ ...pointer, amount }), /positive safe integer/)
+    }
+  })
+
+  it('rejects empty, zero, and unsafe external amount TLVs on decode', () => {
+    for (const hex of ['', '00', '00000000', '20000000000000', '20000000000001', 'ff'.repeat(255)]) {
+      assert.throws(() => decodeBech32(encodeNdebitTlv({ ...fields, 4: hexToBytes(hex) })), /ndebit amount/)
     }
   })
 })
