@@ -60,50 +60,51 @@ function publishEncrypted(toPub, requestId, kind, payload) {
 }
 
 let eoseSeen = false
-pool.subscribeMany(
-  [relayUrl],
-  [
-    {
-      kinds: [21001, 21002, 21003],
-      '#p': [serverPub],
-      since: Math.floor(Date.now() / 1000) - 5,
-    },
-  ],
-  {
-    oneose: () => {
-      if (eoseSeen) return
-      eoseSeen = true
-      console.log('[responder] EOSE — ready for requests')
-      if (readyFile) writeFileSync(readyFile, `${Date.now()}\n`)
-    },
-    onevent: async (event) => {
-      try {
-        const plain = JSON.parse(
-          prior.nip44.decrypt(
-            event.content,
-            prior.nip44.getConversationKey(serverPriv, event.pubkey)
-          )
+const filter = {
+  kinds: [21001, 21002, 21003],
+  '#p': [serverPub],
+  since: Math.floor(Date.now() / 1000) - 5,
+}
+const callbacks = {
+  oneose: () => {
+    if (eoseSeen) return
+    eoseSeen = true
+    console.log('[responder] EOSE — ready for requests')
+    if (readyFile) writeFileSync(readyFile, `${Date.now()}\n`)
+  },
+  onevent: async (event) => {
+    try {
+      const plain = JSON.parse(
+        prior.nip44.decrypt(
+          event.content,
+          prior.nip44.getConversationKey(serverPriv, event.pubkey)
         )
-        console.log(`[responder] request kind=${event.kind} id=${event.id} body=`, plain)
-        await publishEncrypted(event.pubkey, event.id, event.kind, buildPrimaryPayload(event.kind))
-        console.log(`[responder] primary reply published for ${event.id}`)
+      )
+      console.log(`[responder] request kind=${event.kind} id=${event.id} body=`, plain)
+      await publishEncrypted(event.pubkey, event.id, event.kind, buildPrimaryPayload(event.kind))
+      console.log(`[responder] primary reply published for ${event.id}`)
 
-        if (event.kind === 21001) {
-          setTimeout(async () => {
-            try {
-              await publishEncrypted(event.pubkey, event.id, event.kind, { res: 'ok' })
-              console.log(`[responder] receipt published for ${event.id}`)
-            } catch (err) {
-              console.error('[responder] receipt publish failed', err)
-            }
-          }, receiptDelayMs)
-        }
-      } catch (err) {
-        console.error('[responder] failed to handle event', event.id, err)
+      if (event.kind === 21001) {
+        setTimeout(async () => {
+          try {
+            await publishEncrypted(event.pubkey, event.id, event.kind, { res: 'ok' })
+            console.log(`[responder] receipt published for ${event.id}`)
+          } catch (err) {
+            console.error('[responder] receipt publish failed', err)
+          }
+        }, receiptDelayMs)
       }
-    },
-  }
-)
+    } catch (err) {
+      console.error('[responder] failed to handle event', event.id, err)
+    }
+  },
+}
+
+if (typeof pool.subscribe === 'function') {
+  pool.subscribe([relayUrl], filter, callbacks)
+} else {
+  pool.subscribeMany([relayUrl], [filter], callbacks)
+}
 
 process.on('SIGINT', shutdown)
 process.on('SIGTERM', shutdown)
