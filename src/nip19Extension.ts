@@ -22,13 +22,24 @@ export const Bech32MaxSize = 5000
  */
 export const BECH32_REGEX = /[\x21-\x7E]{1,83}1[023456789acdefghjklmnpqrstuvwxyz]{6,}/
 
-function integerToUint8Array(number: number) {
-  if (!Number.isSafeInteger(number) || number < 0) {
-    throw new Error('noffer price must be a nonnegative safe integer')
+function encodeUnsignedInt(number: number, label: string, min: number = 0): Uint8Array {
+  if (!Number.isSafeInteger(number) || number < min) {
+    const kind = min === 1 ? 'positive' : 'nonnegative'
+    throw new Error(`${label} must be a ${kind} safe integer`)
   }
   const hex = BigInt(number).toString(16)
   // Preserve shipped four-byte encodings, widening only when necessary.
   return hexToBytes(hex.padStart(Math.max(8, hex.length + hex.length % 2), '0'))
+}
+
+function decodeUnsignedInt(raw: Uint8Array, label: string, min: number = 0): number {
+  if (raw.length === 0) throw new Error(`${label} TLV must not be empty`)
+  const integer = BigInt(`0x${bytesToHex(raw)}`)
+  if (integer < BigInt(min) || integer > BigInt(Number.MAX_SAFE_INTEGER)) {
+    const kind = min === 1 ? 'positive' : 'nonnegative'
+    throw new Error(`${label} must be a ${kind} safe integer`)
+  }
+  return Number(integer)
 }
 
 export type ManagePointer = {
@@ -58,6 +69,8 @@ export type DebitPointer = {
   pointer?: string,
   /** Session id (32-byte lowercase hex) — encoded as TLV type 3 when present. */
   k1?: string,
+  /** Session amount in whole satoshis — encoded as TLV type 4 when present; requires k1. */
+  amount?: number,
 }
 
 type Prefixes = {
@@ -84,22 +97,8 @@ export function decodeBech32(nip19: string): DecodeResult {
   switch (prefix) {
     case 'noffer':
       return { type: 'noffer', data: decodeNofferTlv(parseTLV(data)) }
-    case 'ndebit': {
-      const tlv = parseTLV(data)
-      if (!tlv[0]?.[0]) throw new Error('missing TLV 0 for ndebit')
-      if (tlv[0][0].length !== 32) throw new Error('TLV 0 should be 32 bytes')
-      if (!tlv[1]?.[0]) throw new Error('missing TLV 1 for ndebit')
-      if (tlv[3] && tlv[3][0].length !== 32) throw new Error('TLV 3 should be 32 bytes if present')
-      return {
-        type: 'ndebit',
-        data: {
-          pubkey: bytesToHex(tlv[0][0]),
-          relay: utf8Decoder.decode(tlv[1][0]),
-          pointer: tlv[2] ? utf8Decoder.decode(tlv[2][0]) : undefined,
-          k1: tlv[3] ? bytesToHex(tlv[3][0]) : undefined,
-        }
-      }
-    }
+    case 'ndebit':
+      return { type: 'ndebit', data: decodeNdebitTlv(parseTLV(data)) }
     case 'nmanage': {
       const tlv = parseTLV(data)
       if (!tlv[0]?.[0]) throw new Error('missing TLV 0 for nmanage')
@@ -155,13 +154,7 @@ const decodeNofferTlv = (tlv: TLV): OfferPointer => {
   const relay = requireTlv(tlv, 1, 'noffer')
   const offer = requireTlv(tlv, 2, 'noffer')
   const priceRaw = tlvValue(tlv, 4)
-  let price: number | undefined
-  if (priceRaw !== undefined) {
-    if (priceRaw.length === 0) throw new Error('noffer price TLV must not be empty')
-    const integer = BigInt(`0x${bytesToHex(priceRaw)}`)
-    if (integer > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('noffer price must be a nonnegative safe integer')
-    price = Number(integer)
-  }
+  const price = priceRaw !== undefined ? decodeUnsignedInt(priceRaw, 'noffer price', 0) : undefined
   const currency = optionalUtf8(tlv, 5)
   if (currency !== undefined && price !== undefined) throw new Error('noffer currency excludes price')
   const priceType = nofferPriceType(tlv, price, currency)
@@ -176,6 +169,27 @@ const decodeNofferTlv = (tlv: TLV): OfferPointer => {
     price,
   }
   if (currency !== undefined) data.currency = currency
+  return data
+}
+
+const decodeNdebitTlv = (tlv: TLV): DebitPointer => {
+  const pubkey = requireTlv(tlv, 0, 'ndebit', 32)
+  const relay = requireTlv(tlv, 1, 'ndebit')
+  const k1Raw = tlvValue(tlv, 3)
+  if (k1Raw && k1Raw.length !== 32) throw new Error('TLV 3 should be 32 bytes if present')
+  const amountRaw = tlvValue(tlv, 4)
+  let amount: number | undefined
+  if (amountRaw !== undefined) {
+    if (!k1Raw) throw new Error('ndebit amount requires k1')
+    amount = decodeUnsignedInt(amountRaw, 'ndebit amount', 1)
+  }
+  const data: DebitPointer = {
+    pubkey: bytesToHex(pubkey),
+    relay: utf8Decoder.decode(relay),
+    pointer: optionalUtf8(tlv, 2),
+    k1: k1Raw ? bytesToHex(k1Raw) : undefined,
+  }
+  if (amount !== undefined) data.amount = amount
   return data
 }
 
@@ -214,7 +228,7 @@ export const nofferEncode = (offer: OfferPointer): string => {
     3: [new Uint8Array([Number(offer.priceType)])],
   }
   if (offer.price !== undefined) {
-    o[4] = [integerToUint8Array(offer.price)]
+    o[4] = [encodeUnsignedInt(offer.price, 'noffer price', 0)]
   }
   if (offer.currency !== undefined) {
     o[5] = [utf8Encoder.encode(offer.currency)]
@@ -227,6 +241,9 @@ export const nofferEncode = (offer: OfferPointer): string => {
 export const ndebitEncode = (debit: DebitPointer): string => {
   const pubkey = hexToBytes(debit.pubkey)
   if (pubkey.length !== 32) throw new Error('raw pubkey buffer should be 32 bytes')
+  if (debit.amount !== undefined && !debit.k1) {
+    throw new Error('ndebit amount requires k1')
+  }
   const o: TLV = {
     0: [pubkey],
     1: [utf8Encoder.encode(debit.relay)],
@@ -238,6 +255,9 @@ export const ndebitEncode = (debit: DebitPointer): string => {
     const k1 = hexToBytes(debit.k1)
     if (k1.length !== 32) throw new Error('raw K1 buffer should be 32 bytes')
     o[3] = [k1]
+  }
+  if (debit.amount !== undefined) {
+    o[4] = [encodeUnsignedInt(debit.amount, 'ndebit amount', 1)]
   }
   const data = encodeTLV(o)
   const words = bech32.toWords(data)

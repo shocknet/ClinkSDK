@@ -83,12 +83,13 @@ const decoded = decodeBech32(noffer);
 console.log(decoded);
 // { type: 'noffer', data: { pubkey, relay, offer, priceType, price } }
 
-// Encode a session ndebit — k1 is TLV type 3
+// Encode a session ndebit — k1 is TLV type 3, optional amount (sats) is TLV type 4
 const sessionNdebit = ndebitEncode({
   pubkey: '<node_service_pubkey_hex>',
   relay: 'wss://relay.example.com',
   pointer: '<app_user_pointer>',
   k1: generateK1(),
+  amount: 5000, // optional whole satoshis; requires k1
 });
 ```
 
