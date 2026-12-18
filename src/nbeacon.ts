@@ -18,6 +18,7 @@ export type ClinkBeaconContent = {
     description?: string
     relays?: string[]
     fees?: ClinkBeaconFees
+    enroll_state?: "open" | "invite_only" | "closed"
     enroll_difficulty?: number
     supported_kinds?: number[]
 }
@@ -80,6 +81,7 @@ export const parseClinkBeaconContent = (raw: unknown): ClinkBeaconContent => {
     const fees = parseFees(src.fees)
     const enrollDifficulty = asFiniteNumber(src.enroll_difficulty)
     const supportedKinds = asNumberList(src.supported_kinds)
+    if (src.enroll_state === "open" || src.enroll_state === "invite_only" || src.enroll_state === "closed") content.enroll_state = src.enroll_state
     if (name) content.name = name
     if (avatarUrl) content.avatarUrl = avatarUrl
     if (website) content.website = website

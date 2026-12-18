@@ -67,15 +67,18 @@ describe('beacon parse', () => {
   it('parses clink-node content and ignores junk', () => {
     const content = parseClinkBeaconContent({
       name: 'test pub',
+      enroll_state: "closed",
       enroll_difficulty: 18,
       supported_kinds: [21001, 21004],
       fees: { serviceFeeFloor: 1, serviceFeeBps: 60 },
       extra: 'nope',
     })
     assert.equal(content.name, 'test pub')
+    assert.equal(content.enroll_state, "closed")
     assert.equal(content.enroll_difficulty, 18)
     assert.deepEqual(content.supported_kinds, [21001, 21004])
     assert.deepEqual(content.fees, { serviceFeeFloor: 1, serviceFeeBps: 60 })
+    assert.equal(parseClinkBeaconContent({ enroll_state: 'bogus' }).enroll_state, undefined)
   })
 
   it('rejects unsigned and forged events', () => {
